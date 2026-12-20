@@ -60,3 +60,6 @@ docs/plans/
 
 # Logs
 *.log
+
+# Promo videos and share copy, generated locally.
+/brag-output/
