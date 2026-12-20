@@ -60,8 +60,13 @@ literally.
   machine with no cache directory, and is in `docs/known-issues.md`.
 - **Correctness on hostile input.** Grapheme clusters / wide chars / emoji /
   mixed EOL / very long lines / huge files. Large-file mode is in (past 5 MB or
-  50,000 lines, tree-sitter and LSP are switched off, `Buffer::is_large`). Extend the density of the
-  motion/text-object test suites to rendering and width math. The
+  50,000 lines, tree-sitter and LSP are switched off, `Buffer::is_large`). Rendering
+  and width math have property tests over the same hostile text as the
+  motion/text-object suites (`render.rs`: a drawn line fits its pane at any
+  scroll and sends no control characters, the cursor walk agrees with cluster
+  widths, picker rows, `truncate` and the wrapping helpers stay inside their
+  cells), and the popups, picker and pages they found measuring in chars now
+  measure in cells. The
   `tree-sitter-md` scanner crash (a narrow `isdigit` on a Unicode codepoint in
   an ordered-list marker, `1€` at line start, aborting on glibc) is closed: the
   block grammar is vendored with that loop patched, and the Markdown fuzz suite

@@ -85,6 +85,22 @@ pub(crate) fn cluster_widths(chars: &[char], tab_width: usize) -> Vec<Option<usi
     out
 }
 
+/// What chrome — a picker row, a popup, a page line — prints for a character
+/// of text it was handed: `shown_char`, and a tab as one space, since a tab
+/// printed raw jumps to the terminal's next tab stop, past the cells the row
+/// was measured to take.
+pub(crate) fn chrome_char(c: char) -> char {
+    if c == '\t' { ' ' } else { shown_char(c) }
+}
+
+/// Cell width of chrome text, measured the way `truncate` and
+/// `chunk_by_width` cut it: by grapheme cluster, with a tab or a control
+/// character one cell.
+pub(crate) fn str_width(s: &str) -> usize {
+    let chars: Vec<char> = s.chars().collect();
+    cluster_widths(&chars, 1).into_iter().flatten().sum()
+}
+
 /// How many of a character's cells fall inside the horizontal viewport
 /// `[view_left, view_left + avail)`, given that it starts at `line_visual_pos`
 /// and is `display_w` cells wide.
@@ -728,7 +744,8 @@ fn draw_signature_popup(out: &mut impl Write, app: &App) -> Result<()> {
         return Ok(());
     }
     let chars: Vec<char> = sig.label.chars().collect();
-    let label_w = chars.len();
+    let widths = cluster_widths(&chars, 1);
+    let label_w: usize = widths.iter().flatten().sum();
     let total_w = app.width as usize;
     let max_inner = total_w.saturating_sub(8).max(20);
     let inner_w = label_w.min(max_inner);
@@ -780,10 +797,10 @@ fn draw_signature_popup(out: &mut impl Write, app: &App) -> Result<()> {
     )?;
 
     // Render the label, highlighting the active parameter range if known.
-    // Truncate to inner_w characters.
-    let visible = chars.iter().take(inner_w).copied().collect::<Vec<_>>();
+    // Truncate to inner_w cells.
+    let (taken, cells) = take_to_fit(&widths, inner_w);
     let active = sig.active_param;
-    for (i, ch) in visible.iter().enumerate() {
+    for (i, ch) in chars[..taken].iter().map(|&c| chrome_char(c)).enumerate() {
         let in_active = active.map(|(s, e)| i >= s && i < e).unwrap_or(false);
         if in_active {
             queue!(
@@ -797,7 +814,7 @@ fn draw_signature_popup(out: &mut impl Write, app: &App) -> Result<()> {
             queue!(out, SetForegroundColor(text_fg), Print(ch.to_string()))?;
         }
     }
-    let pad = inner_w.saturating_sub(visible.len());
+    let pad = inner_w.saturating_sub(cells);
     if pad > 0 {
         queue!(out, Print(" ".repeat(pad)))?;
     }
@@ -842,7 +859,8 @@ fn draw_hover_popup(out: &mut impl Write, app: &App) -> Result<()> {
     }
     let top_row = top_row + app.buffer_top();
     let gutter = app.gutter_width();
-    let mut left_col = gutter + app.window.cursor.col;
+    let cursor_visual = app.cursor_visual_col().saturating_sub(app.window.view_left);
+    let mut left_col = gutter + cursor_visual;
     if left_col + popup_w > app.width as usize {
         left_col = (app.width as usize).saturating_sub(popup_w);
     }
@@ -927,14 +945,12 @@ fn draw_hover_popup(out: &mut impl Write, app: &App) -> Result<()> {
         let written = match hover.lines.get(idx) {
             None | Some(HoverLine::Blank) => 0,
             Some(HoverLine::Prose(s)) => {
-                let truncated: String = s.chars().take(content_w).collect();
-                let n = truncated.chars().count();
+                let (truncated, n) = fit_cells(s, content_w);
                 queue!(out, SetForegroundColor(text_fg), Print(&truncated))?;
                 n
             }
             Some(HoverLine::Heading { text, .. }) => {
-                let truncated: String = text.chars().take(content_w).collect();
-                let n = truncated.chars().count();
+                let (truncated, n) = fit_cells(text, content_w);
                 queue!(
                     out,
                     SetForegroundColor(heading_fg),
@@ -1008,15 +1024,15 @@ fn paint_code_line(
             queue!(out, SetForegroundColor(fg), Print(" ".repeat(n)))?;
             written += n;
         } else {
-            if written >= max_w {
-                return Ok(written);
-            }
             let cells = cluster_width(cluster, TAB_WIDTH);
             // `written` counts display cells (CJK/wide = 2, zero-width = 0) so
-            // the caller's width-based padding matches `widest_line()`; source
-            // text that reaches past `max_w` just over-counts and the caller's
-            // `saturating_sub` padding absorbs the straddle.
-            queue!(out, SetForegroundColor(fg), Print(cluster))?;
+            // the caller's width-based padding matches `widest_line()`. A wide
+            // cluster with one cell left stops the line: printed, it would
+            // land on the popup's border.
+            if written + cells > max_w {
+                return Ok(written);
+            }
+            queue!(out, SetForegroundColor(fg), Print(shown_str(cluster)))?;
             written += cells;
         }
     }
@@ -1197,12 +1213,14 @@ fn draw_notification(out: &mut impl Write, app: &App) -> Result<()> {
     if wrapped.len() > NOTIFICATION_MAX_ROWS {
         wrapped.truncate(NOTIFICATION_MAX_ROWS);
         let last = wrapped.last_mut().unwrap();
-        let kept = last.chars().count().saturating_sub(1);
-        let mut s: String = last.chars().take(kept).collect();
+        let chars: Vec<char> = last.chars().collect();
+        let widths = cluster_widths(&chars, 1);
+        let (kept, _) = take_to_fit(&widths, str_width(last).saturating_sub(1));
+        let mut s: String = chars[..kept].iter().collect();
         s.push('…');
         *last = s;
     }
-    let inner_w = wrapped.iter().map(|l| l.chars().count()).max().unwrap_or(0) + 2; // padding inside borders
+    let inner_w = wrapped.iter().map(|l| str_width(l)).max().unwrap_or(0) + 2; // padding inside borders
     let box_w = inner_w + 2;
     let left = total_w.saturating_sub(box_w + 1);
     // Sit immediately below the tab bar when it's visible so the
@@ -1227,8 +1245,7 @@ fn draw_notification(out: &mut impl Write, app: &App) -> Result<()> {
 
     // Content rows
     for (i, line) in wrapped.iter().enumerate() {
-        let line_chars = line.chars().count();
-        let pad = (inner_w.saturating_sub(2)).saturating_sub(line_chars);
+        let pad = (inner_w.saturating_sub(2)).saturating_sub(str_width(line));
         queue!(
             out,
             MoveTo(left as u16, (top + 1 + i) as u16),
@@ -1254,29 +1271,17 @@ fn draw_notification(out: &mut impl Write, app: &App) -> Result<()> {
     Ok(())
 }
 
-/// Break `msg` into rows of at most `width` chars. Honours embedded newlines
+/// Break `msg` into rows of at most `width` cells. Honours embedded newlines
 /// — each `\n`-separated segment wraps independently. Wrapping is purely
 /// character-based: paths and stack traces have few spaces to break on, and
 /// preserving structure visually matters more than typographic word wrap.
 fn wrap_notification(msg: &str, width: usize) -> Vec<String> {
-    let mut out = Vec::new();
     if width == 0 {
-        return out;
+        return Vec::new();
     }
-    for raw in msg.lines() {
-        if raw.is_empty() {
-            out.push(String::new());
-            continue;
-        }
-        let chars: Vec<char> = raw.chars().collect();
-        let mut idx = 0;
-        while idx < chars.len() {
-            let end = (idx + width).min(chars.len());
-            out.push(chars[idx..end].iter().collect());
-            idx = end;
-        }
-    }
-    out
+    msg.lines()
+        .flat_map(|raw| chunk_by_width(raw, width))
+        .collect()
 }
 
 /// Layout for the floating command line — returns (left_col, top_row, width).
@@ -1511,13 +1516,13 @@ fn draw_completion_popup(out: &mut impl Write, app: &App) -> Result<()> {
     let max_label = c
         .items
         .iter()
-        .map(|i| i.label.chars().count())
+        .map(|i| str_width(&i.label))
         .max()
         .unwrap_or(8);
     let max_detail = c
         .items
         .iter()
-        .filter_map(|i| i.detail.as_ref().map(|d| d.chars().count()))
+        .filter_map(|i| i.detail.as_deref().map(str_width))
         .max()
         .unwrap_or(0);
     // Cap label and detail so the popup doesn't blow past 80 chars.
@@ -1547,7 +1552,7 @@ fn draw_completion_popup(out: &mut impl Write, app: &App) -> Result<()> {
 
     let gutter = app.gutter_width();
     let cursor_row = app.window.cursor.line.saturating_sub(app.window.view_top);
-    let cursor_col = gutter + app.window.cursor.col;
+    let cursor_col = gutter + app.cursor_visual_col().saturating_sub(app.window.view_left);
     let buffer_rows = app.buffer_rows();
     let mut top_row = cursor_row + 1;
     if top_row + popup_h > buffer_rows {
@@ -1579,15 +1584,11 @@ fn draw_completion_popup(out: &mut impl Write, app: &App) -> Result<()> {
         let (chip_text, chip_color) = completion_kind_chip(app, item.kind.as_deref());
         let chip_pad = CHIP_W.saturating_sub(chip_text.chars().count());
 
-        let label: String = item.label.chars().take(final_label_w).collect();
-        let label_pad = final_label_w.saturating_sub(label.chars().count());
-        let detail_raw = item.detail.as_deref().unwrap_or("");
-        let detail: String = if final_detail_w == 0 {
-            String::new()
-        } else {
-            detail_raw.chars().take(final_detail_w).collect()
-        };
-        let detail_pad = final_detail_w.saturating_sub(detail.chars().count());
+        let (label, label_cells) = fit_cells(&item.label, final_label_w);
+        let label_pad = final_label_w.saturating_sub(label_cells);
+        let (detail, detail_cells) =
+            fit_cells(item.detail.as_deref().unwrap_or(""), final_detail_w);
+        let detail_pad = final_detail_w.saturating_sub(detail_cells);
 
         queue!(
             out,
@@ -2012,7 +2013,7 @@ fn draw_padding_row(
 
 /// Paint one picker entry inside the body band. Splits at the last `/` so
 /// the directory part renders dim and the basename pops bright. Returns
-/// the number of chars written (so the caller can fill the trailing pad).
+/// the number of cells written (so the caller can fill the trailing pad).
 #[allow(clippy::too_many_arguments)]
 fn paint_picker_row(
     out: &mut impl Write,
@@ -2038,7 +2039,7 @@ fn paint_picker_row(
     // Resolve a file-type icon from the basename — Nerd Font glyphs per
     // detected Lang, with a generic document fallback. Two columns wide
     // in the budget (icon + space).
-    let icon: Option<char> = if show_icon {
+    let icon: Option<char> = if show_icon && max_w >= 2 {
         Some(icon_for_basename(name_part))
     } else {
         None
@@ -2048,34 +2049,31 @@ fn paint_picker_row(
     let dir_chars: Vec<char> = dir_part.chars().collect();
     let name_chars: Vec<char> = name_part.chars().collect();
     let suffix_chars: Vec<char> = suffix.chars().collect();
+    let dir_w = cluster_widths(&dir_chars, 1);
+    let name_w = cluster_widths(&name_chars, 1);
+    let suffix_w = cluster_widths(&suffix_chars, 1);
     let body_w = max_w.saturating_sub(icon_w);
 
     // Truncate the basename first if it alone exceeds the budget — keeps
     // the directory visible at least partially. Otherwise truncate from
     // the dir's left so the basename is always intact. Suffix (grep
     // location) is preserved as-is — clipping it would lose the match
-    // line/column that's the whole point of the row.
-    let suffix_len = suffix_chars.len();
-    let path_budget = body_w.saturating_sub(suffix_len);
-    let total = dir_chars.len() + name_chars.len();
-    let dir_skip;
-    let name_skip;
-    let (dir_slice, name_slice) = if total <= path_budget {
-        dir_skip = 0;
-        name_skip = 0;
-        (dir_chars.as_slice(), name_chars.as_slice())
-    } else if name_chars.len() >= path_budget {
-        dir_skip = dir_chars.len();
-        name_skip = name_chars.len() - path_budget;
-        let n = &name_chars[name_skip..];
-        (&[][..], n)
+    // line/column that's the whole point of the row. Budgets are in cells,
+    // since a CJK path or a grep match with emoji in it is wider than its
+    // char count, and anything past `max_w` lands on the popup's border.
+    let suffix_cells: usize = suffix_w.iter().flatten().sum();
+    let path_budget = body_w.saturating_sub(suffix_cells);
+    let dir_cells: usize = dir_w.iter().flatten().sum();
+    let name_cells: usize = name_w.iter().flatten().sum();
+    let (dir_skip, name_skip) = if dir_cells + name_cells <= path_budget {
+        (0, 0)
+    } else if name_cells >= path_budget {
+        (dir_chars.len(), skip_to_fit(&name_w, path_budget))
     } else {
-        let drop = total - path_budget;
-        dir_skip = drop;
-        name_skip = 0;
-        let d = &dir_chars[drop..];
-        (d, name_chars.as_slice())
+        (skip_to_fit(&dir_w, path_budget - name_cells), 0)
     };
+    let dir_slice = &dir_chars[dir_skip..];
+    let name_slice = &name_chars[name_skip..];
 
     let dir_color = if selected { name_fg } else { path_fg };
     let name_color = name_fg;
@@ -2111,14 +2109,12 @@ fn paint_picker_row(
         matched,
         name_total_offset + name_skip,
     )?;
-    let mut written = icon_w + dir_slice.len() + name_slice.len();
+    let mut written = icon_w
+        + dir_w[dir_skip..].iter().flatten().sum::<usize>()
+        + name_w[name_skip..].iter().flatten().sum::<usize>();
     if !suffix.is_empty() && written < max_w {
-        let room = max_w - written;
-        let suffix_slice: &[char] = if suffix_chars.len() <= room {
-            &suffix_chars
-        } else {
-            &suffix_chars[..room]
-        };
+        let (taken, cells) = take_to_fit(&suffix_w, max_w - written);
+        let suffix_slice = &suffix_chars[..taken];
         let suffix_offset = display_path.chars().count();
         paint_chars(
             out,
@@ -2128,14 +2124,56 @@ fn paint_picker_row(
             matched,
             suffix_offset,
         )?;
-        written += suffix_slice.len();
+        written += cells;
     }
     Ok(written)
 }
 
+/// How many leading chars to drop so the rest fits in `budget` cells, given
+/// `cluster_widths` for them. The cut never leaves a cluster's tail behind
+/// without its first char.
+fn skip_to_fit(widths: &[Option<usize>], budget: usize) -> usize {
+    let mut rest: usize = widths.iter().flatten().sum();
+    let mut skip = 0;
+    while skip < widths.len() && (rest > budget || widths[skip].is_none()) {
+        rest -= widths[skip].unwrap_or(0);
+        skip += 1;
+    }
+    skip
+}
+
+/// How many leading chars fit in `budget` cells, and the cells they take. A
+/// cluster that doesn't fit whole is left out whole.
+fn take_to_fit(widths: &[Option<usize>], budget: usize) -> (usize, usize) {
+    let mut cells = 0;
+    let mut taken = 0;
+    for w in widths {
+        let w = w.unwrap_or(0);
+        if cells + w > budget {
+            break;
+        }
+        cells += w;
+        taken += 1;
+    }
+    (taken, cells)
+}
+
+/// The longest start of `s` that fits in `width` cells, ready to print, and
+/// the cells it takes.
+fn fit_cells(s: &str, width: usize) -> (String, usize) {
+    let chars: Vec<char> = s.chars().collect();
+    let (taken, cells) = take_to_fit(&cluster_widths(&chars, 1), width);
+    (
+        chars[..taken].iter().copied().map(chrome_char).collect(),
+        cells,
+    )
+}
+
 /// Paint `slice` one char at a time, switching to `highlight_color` for
 /// chars whose absolute display-string index sits in `matched`. Reset
-/// foreground per char to keep colour leaks contained.
+/// foreground per char to keep colour leaks contained. A tab (a grep match's
+/// indent) is one space: printed raw it would jump to the terminal's next tab
+/// stop, past the cells the row was measured to take.
 fn paint_chars(
     out: &mut impl Write,
     slice: &[char],
@@ -2145,7 +2183,7 @@ fn paint_chars(
     abs_start: usize,
 ) -> Result<()> {
     if matched.is_empty() {
-        let s: String = slice.iter().copied().map(shown_char).collect();
+        let s: String = slice.iter().copied().map(chrome_char).collect();
         queue!(out, SetForegroundColor(base_color), Print(&s))?;
         return Ok(());
     }
@@ -2169,7 +2207,7 @@ fn paint_chars(
             }
             prev_highlighted = highlighted;
         }
-        queue!(out, Print(shown_char(*ch)))?;
+        queue!(out, Print(chrome_char(*ch)))?;
     }
     if prev_highlighted {
         queue!(out, SetAttribute(Attribute::NormalIntensity))?;
@@ -2771,7 +2809,7 @@ fn paint_checkbox_list(
                         break;
                     }
                     let label = truncate(&t.label, remaining);
-                    used += label.chars().count();
+                    used += str_width(&label);
                     let color = if t.installed { p.green } else { p.overlay0 };
                     queue!(out, SetForegroundColor(color), Print(label))?;
                 }
@@ -4095,26 +4133,39 @@ enum MessageRow {
     },
 }
 
-/// Split `s` into chunks no wider than `width` display chars. Single
-/// run of slicing — no word-wrap, just hard cuts. Empty input becomes
-/// a single empty chunk so callers always emit at least one row.
+/// Split `s` into chunks no wider than `width` cells. Single run of
+/// slicing — no word-wrap, just hard cuts, never through a grapheme cluster.
+/// Empty input becomes a single empty chunk so callers always emit at least
+/// one row. The chunks are ready to print, as `truncate`'s result is.
 fn chunk_by_width(s: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return vec![String::new()];
     }
+    let chars: Vec<char> = s.chars().collect();
+    let widths = cluster_widths(&chars, 1);
     let mut out = Vec::new();
-    let mut current = String::new();
-    let mut count = 0usize;
-    for ch in s.chars() {
-        current.push(ch);
-        count += 1;
-        if count >= width {
-            out.push(std::mem::take(&mut current));
-            count = 0;
+    let mut start = 0;
+    while start < chars.len() {
+        let (mut taken, _) = take_to_fit(&widths[start..], width);
+        if taken == 0 {
+            // One cluster wider than the whole row goes out alone rather than
+            // stalling the loop.
+            taken = 1 + widths[start + 1..]
+                .iter()
+                .take_while(|w| w.is_none())
+                .count();
         }
+        out.push(
+            chars[start..start + taken]
+                .iter()
+                .copied()
+                .map(chrome_char)
+                .collect(),
+        );
+        start += taken;
     }
-    if !current.is_empty() || out.is_empty() {
-        out.push(current);
+    if out.is_empty() {
+        out.push(String::new());
     }
     out
 }
@@ -4905,7 +4956,7 @@ fn paint_box_content<W: Write>(
     let painted = match line {
         SectionLine::Plain { text, colour } => {
             let trimmed = truncate(text, body_w);
-            let w = trimmed.chars().count();
+            let w = str_width(&trimmed);
             queue!(out, SetForegroundColor(*colour), Print(trimmed))?;
             w
         }
@@ -4917,7 +4968,7 @@ fn paint_box_content<W: Write>(
                     break;
                 }
                 let trimmed = truncate(segment, avail);
-                let w = trimmed.chars().count();
+                let w = str_width(&trimmed);
                 queue!(out, SetForegroundColor(*colour), Print(trimmed))?;
                 painted += w;
             }
@@ -5091,17 +5142,20 @@ impl DashboardPalette {
     }
 }
 
-/// Cut a string down to `width` display chars, appending `…` when
-/// truncation removes content.
+/// Cut a string down to `width` cells, appending `…` when truncation
+/// removes content. What it returns is ready to print: `chrome_char` has been
+/// applied, so its `str_width` is the cells it takes.
 fn truncate(s: &str, width: usize) -> String {
-    let count = s.chars().count();
-    if count <= width {
-        return s.to_string();
+    let chars: Vec<char> = s.chars().collect();
+    let widths = cluster_widths(&chars, 1);
+    if widths.iter().flatten().sum::<usize>() <= width {
+        return chars.into_iter().map(chrome_char).collect();
     }
     if width == 0 {
         return String::new();
     }
-    let mut out: String = s.chars().take(width.saturating_sub(1)).collect();
+    let (taken, _) = take_to_fit(&widths, width - 1);
+    let mut out: String = chars[..taken].iter().copied().map(chrome_char).collect();
     out.push('…');
     out
 }
@@ -5170,10 +5224,13 @@ fn home_relative_with(path: &str, home: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        DebugPalette, TAB_WIDTH, cluster_widths, cursor_visual_col_walk, display_lsp_root,
-        draw_line_with_selection, find_match_ranges, home_relative_with, tokenize_console_line,
-        truncate, visible_cells, visible_slice,
+        DebugPalette, TAB_WIDTH, chunk_by_width, cluster_widths, cursor_visual_col_walk,
+        display_lsp_root, draw_line_with_selection, find_match_ranges, fit_cells,
+        home_relative_with, paint_picker_row, str_width, tokenize_console_line, truncate,
+        visible_cells, visible_slice, wrap_notification,
     };
+    use crossterm::style::Color;
+    use proptest::prelude::*;
 
     #[test]
     fn match_ranges_basic_substring() {
@@ -5320,8 +5377,12 @@ mod tests {
         let mut out = Vec::new();
         draw_line_with_selection(&mut out, &app, &bs, &app.window, 0, avail, false, None)
             .expect("draw");
-        let raw = String::from_utf8(out).expect("utf-8");
-        // Drop CSI sequences, keeping only what the terminal prints.
+        printed(&out)
+    }
+
+    /// What the terminal prints of `out`: CSI sequences dropped, the rest kept.
+    fn printed(out: &[u8]) -> String {
+        let raw = String::from_utf8(out.to_vec()).expect("utf-8");
         let mut printed = String::new();
         let mut it = raw.chars().peekable();
         while let Some(c) = it.next() {
@@ -5498,6 +5559,144 @@ mod tests {
     fn truncate_passthrough_when_within_width() {
         assert_eq!(truncate("hello", 5), "hello");
         assert_eq!(truncate("hi", 5), "hi");
+    }
+
+    #[test]
+    fn chrome_text_is_cut_by_cells_not_chars() {
+        assert_eq!(truncate("漢字漢字", 5), "漢字…");
+        assert_eq!(truncate(&format!("a{FAMILY}b"), 3), "a…");
+        assert_eq!(truncate("a\tb\u{1b}c", 10), "a b␛c");
+        assert_eq!(chunk_by_width("漢字漢", 3), vec!["漢", "字", "漢"]);
+        assert_eq!(chunk_by_width("漢", 1), vec!["漢"]);
+        assert_eq!(
+            wrap_notification("ab\n\n漢字x", 4),
+            vec!["ab", "", "漢字", "x"]
+        );
+        assert_eq!(fit_cells("e\u{301}漢x", 2), ("e\u{301}".to_string(), 1));
+    }
+
+    #[test]
+    fn a_very_long_wide_line_draws_inside_the_pane_far_to_the_right() {
+        let line = "漢".repeat(100_000);
+        // Scrolled to an odd cell, the first glyph straddles the left edge.
+        let shown = drawn_line(&line, 150_001, 9);
+        assert!(str_width(&shown) <= 9, "{shown:?}");
+        assert!(shown.ends_with("漢漢漢漢"), "{shown:?}");
+    }
+
+    /// Text built from the pieces that break width math: wide and
+    /// zero-width characters, multi-codepoint clusters, tabs, controls and
+    /// every line break ropey splits at.
+    fn hostile_text(max: usize) -> impl Strategy<Value = String> {
+        let piece = prop::sample::select(vec![
+            "a",
+            " ",
+            "/",
+            ":",
+            "\t",
+            "\u{4F60}",
+            "\u{D55C}",
+            "e\u{301}",
+            "\u{301}",
+            "\u{200D}",
+            FAMILY,
+            "\u{1F44D}\u{1F3FD}",
+            "\u{2764}\u{FE0F}",
+            "\u{1F1EE}\u{1F1F8}",
+            "\u{1b}]52;c;eA==\u{7}",
+            "\u{9b}",
+            "\r",
+            "\r\n",
+            "\n",
+            "\u{2028}",
+            "\u{85}",
+        ]);
+        prop::collection::vec(piece, 0..max).prop_map(|p| p.concat())
+    }
+
+    fn sends_no_controls(s: &str) -> bool {
+        !s.chars().any(|c| c.is_control())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn chrome_cutters_stay_inside_their_width(s in hostile_text(30), w in 0usize..20) {
+            let one_line = s.replace(['\n', '\r', '\u{2028}', '\u{85}'], "");
+            let t = truncate(&one_line, w);
+            prop_assert!(str_width(&t) <= w, "{t:?}");
+            prop_assert!(sends_no_controls(&t), "{t:?}");
+            let (f, cells) = fit_cells(&one_line, w);
+            prop_assert_eq!(str_width(&f), cells);
+            prop_assert!(cells <= w);
+            for chunk in chunk_by_width(&one_line, w.max(2)) {
+                // Only a cluster wider than the row on its own may overflow it.
+                let alone = unicode_segmentation::UnicodeSegmentation::graphemes(chunk.as_str(), true).count() == 1;
+                prop_assert!(alone || str_width(&chunk) <= w.max(2), "{chunk:?}");
+                prop_assert!(sends_no_controls(&chunk), "{chunk:?}");
+            }
+        }
+
+        // Every line of a buffer full of hostile text draws inside the pane,
+        // at any horizontal scroll, and sends the terminal no control
+        // characters.
+        #[test]
+        fn a_drawn_line_fits_its_pane(text in hostile_text(40), view_left in 0usize..12, avail in 1usize..24) {
+            let mut app = crate::app::App::new(None).expect("App::new");
+            app.buffer.rope = ropey::Rope::from_str(&text);
+            app.window.view_left = view_left;
+            let bs = app.buffer_state(app.active);
+            for line in 0..app.buffer.rope.len_lines() {
+                let mut out = Vec::new();
+                draw_line_with_selection(&mut out, &app, &bs, &app.window, line, avail, false, None)
+                    .expect("draw");
+                let shown = printed(&out);
+                prop_assert!(str_width(&shown) <= avail, "line {line}: {shown:?}");
+                prop_assert!(sends_no_controls(&shown), "line {line}: {shown:?}");
+            }
+        }
+
+        // The cursor walk puts every cluster where the clusters before it end.
+        #[test]
+        fn the_cursor_walk_agrees_with_cluster_widths(text in hostile_text(30)) {
+            let line: String = text.chars().filter(|c| !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{85}')).collect();
+            let chars: Vec<char> = line.chars().collect();
+            let widths = cluster_widths(&chars, TAB_WIDTH);
+            let mut at = 0;
+            for (col, w) in widths.iter().enumerate() {
+                if let Some(w) = w {
+                    prop_assert_eq!(cursor_visual_col_walk(chars.iter().copied(), col, &[]), at);
+                    at += w;
+                }
+            }
+        }
+
+        // A picker row — a path, or a grep hit carrying a line of the file —
+        // prints exactly the cells it reports, never more than it was given.
+        #[test]
+        fn a_picker_row_prints_the_cells_it_reports(
+            dir in hostile_text(8),
+            name in hostile_text(8),
+            hit in hostile_text(16),
+            grep in any::<bool>(),
+            max_w in 0usize..30,
+        ) {
+            let flat = |s: &str| s.replace(['\n', '\r', '\u{2028}', '\u{85}', ':'], "");
+            let mut display = format!("{}/{}", flat(&dir), flat(&name));
+            if grep {
+                display.push_str(&format!(":12: {}", flat(&hit)));
+            }
+            let mut out = Vec::new();
+            let written = paint_picker_row(
+                &mut out, &display, max_w, false, Color::Reset, Color::Reset, Color::Reset, true, &[1, 3],
+            )
+            .expect("paint");
+            let shown = printed(&out);
+            prop_assert!(written <= max_w, "{written} > {max_w}: {shown:?}");
+            prop_assert_eq!(str_width(&shown), written, "{:?}", shown);
+            prop_assert!(sends_no_controls(&shown), "{shown:?}");
+        }
     }
 }
 
