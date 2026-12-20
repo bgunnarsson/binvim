@@ -96,9 +96,12 @@ literally.
   `binvim-bin` to the AUR, attaching the `.deb`s to each release, and an apt
   repository.
 - **Proof assets.** A 30-second demo GIF / asciinema on the README and site; the
-  benchmark numbers from Horizon 2; and "coming from Neovim / from VS Code"
+  benchmark numbers from Horizon 2 (on [`docs/benchmarks.md`](benchmarks.md),
+  without a LazyVim column yet); and "coming from Neovim / from VS Code"
   *migration* guides to pair with the existing comparison pages (convert intent
-  into a first session).
+  into a first session) — written, in
+  [`docs/migrating-from-neovim.md`](migrating-from-neovim.md) and
+  [`docs/migrating-from-vscode.md`](migrating-from-vscode.md). Left: the demo.
 - **One or two headline features only a closed IDE does well** — integrated
   because we own the whole binary. Candidates already latent: the AI side panes
   (`:claude` / `:codex`) and DAP-across-four-runtimes. Polish them into headline
