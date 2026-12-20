@@ -1,0 +1,29 @@
+# Maintainer: B. Gunnarsson <https://github.com/bgunnarsson>
+#
+# binvim-bin for the AUR: the musl-static binaries from the GitHub Release.
+# scripts/packages.sh rewrites pkgver and the checksums for a release and
+# regenerates .SRCINFO beside this file.
+
+pkgname=binvim-bin
+pkgver=0.8.5
+pkgrel=1
+pkgdesc='Vim-grammar TUI editor with batteries included: tree-sitter, multi-server LSP, DAP, single binary, no plugin system'
+arch=('x86_64' 'aarch64')
+url='https://binvim.dev'
+license=('LicenseRef-BSAL-1.0')
+provides=('binvim')
+conflicts=('binvim')
+# Prebuilt and already stripped, so there is nothing for a -debug package.
+options=('!debug' '!strip')
+source_x86_64=("https://github.com/bgunnarsson/binvim/releases/download/v${pkgver}/binvim-v${pkgver}-x86_64-unknown-linux-musl.tar.gz")
+source_aarch64=("https://github.com/bgunnarsson/binvim/releases/download/v${pkgver}/binvim-v${pkgver}-aarch64-unknown-linux-musl.tar.gz")
+sha256sums_x86_64=('cd79a2d1651643eb194f5c7038e896c1698635a2485ad2088186cb4e45a80886')
+sha256sums_aarch64=('33bd66115d0e7a7c038622e6abbe6c4a4971935da0c4d4e417ff6de7b7a3d9b0')
+
+package() {
+  install -Dm755 binvim "${pkgdir}/usr/bin/binvim"
+  install -Dm755 binvim-install "${pkgdir}/usr/bin/binvim-install"
+  ln -s binvim "${pkgdir}/usr/bin/bim"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}

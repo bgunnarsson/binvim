@@ -1,0 +1,18 @@
+pkgbase = binvim-bin
+	pkgdesc = Vim-grammar TUI editor with batteries included: tree-sitter, multi-server LSP, DAP, single binary, no plugin system
+	pkgver = 0.8.5
+	pkgrel = 1
+	url = https://binvim.dev
+	arch = x86_64
+	arch = aarch64
+	license = LicenseRef-BSAL-1.0
+	provides = binvim
+	conflicts = binvim
+	options = !debug
+	options = !strip
+	source_x86_64 = https://github.com/bgunnarsson/binvim/releases/download/v0.8.5/binvim-v0.8.5-x86_64-unknown-linux-musl.tar.gz
+	sha256sums_x86_64 = cd79a2d1651643eb194f5c7038e896c1698635a2485ad2088186cb4e45a80886
+	source_aarch64 = https://github.com/bgunnarsson/binvim/releases/download/v0.8.5/binvim-v0.8.5-aarch64-unknown-linux-musl.tar.gz
+	sha256sums_aarch64 = 33bd66115d0e7a7c038622e6abbe6c4a4971935da0c4d4e417ff6de7b7a3d9b0
+
+pkgname = binvim-bin

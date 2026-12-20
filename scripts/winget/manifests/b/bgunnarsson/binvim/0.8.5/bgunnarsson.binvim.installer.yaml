@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+
+PackageIdentifier: bgunnarsson.binvim
+PackageVersion: 0.8.5
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: binvim.exe
+  PortableCommandAlias: binvim
+- RelativeFilePath: binvim-install.exe
+  PortableCommandAlias: binvim-install
+Commands:
+- binvim
+- binvim-install
+ReleaseDate: 2026-10-14
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/bgunnarsson/binvim/releases/download/v0.8.5/binvim-v0.8.5-x86_64-pc-windows-msvc.zip
+  InstallerSha256: 61B45FD908B7A7E8B352E9E2FF271CFC64CF862CC5905CA9E511D791E5ACF9EC
+ManifestType: installer
+ManifestVersion: 1.10.0

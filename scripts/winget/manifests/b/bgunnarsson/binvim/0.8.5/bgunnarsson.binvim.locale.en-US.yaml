@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+
+PackageIdentifier: bgunnarsson.binvim
+PackageVersion: 0.8.5
+PackageLocale: en-US
+Publisher: B. Gunnarsson
+PublisherUrl: https://github.com/bgunnarsson
+PublisherSupportUrl: https://github.com/bgunnarsson/binvim/issues
+Author: B. Gunnarsson
+PackageName: binvim
+PackageUrl: https://binvim.dev
+License: BSAL-1.0 (source-available)
+LicenseUrl: https://github.com/bgunnarsson/binvim/blob/main/LICENSE
+ShortDescription: Vim-grammar TUI editor with batteries included
+Description: |-
+  binvim is a modal editor in one binary: tree-sitter highlighting, several language servers per
+  buffer, debugging over DAP, multi-cursor editing, sessions and crash recovery, with no plugin
+  system. binvim-install sets up the language servers, formatters and debug adapters it drives.
+Moniker: binvim
+Tags:
+- editor
+- lsp
+- terminal
+- tree-sitter
+- tui
+- vim
+ReleaseNotesUrl: https://github.com/bgunnarsson/binvim/releases/tag/v0.8.5
+Documentations:
+- DocumentLabel: Install
+  DocumentUrl: https://github.com/bgunnarsson/binvim/blob/main/docs/install.md
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

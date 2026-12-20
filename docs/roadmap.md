@@ -86,8 +86,15 @@ literally.
 
 ## Horizon 3 — Adoption proof & reach  (0.8–0.9, in parallel)
 
-- **Distribution breadth.** Already: brew / scoop / nix / crates / curl. Add the
-  reach gaps: `winget`, AUR, `.deb`/apt.
+- **Distribution breadth.** Already: brew / scoop / nix / crates / curl. The
+  reach gaps have their packaging in the repo: a winget manifest set
+  (`scripts/winget/`, checked against winget's 1.10 schemas), the `binvim-bin`
+  AUR package (`scripts/aur/`, built and installed in an Arch container, namcap
+  clean), and `.deb` packages for amd64 and arm64 (`scripts/deb.py`, installed
+  in a Debian container). `scripts/packages.sh <version>` points winget and the
+  AUR at a release. Left: the pull request to `microsoft/winget-pkgs`, pushing
+  `binvim-bin` to the AUR, attaching the `.deb`s to each release, and an apt
+  repository.
 - **Proof assets.** A 30-second demo GIF / asciinema on the README and site; the
   benchmark numbers from Horizon 2; and "coming from Neovim / from VS Code"
   *migration* guides to pair with the existing comparison pages (convert intent
