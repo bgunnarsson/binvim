@@ -5576,6 +5576,32 @@ mod tests {
     }
 
     #[test]
+    fn an_inlay_hint_is_cut_by_cells_and_sends_no_controls() {
+        let mut app = crate::app::App::new(None).expect("App::new");
+        let path = std::path::PathBuf::from("/hint.rs");
+        app.buffer.rope = ropey::Rope::from_str("ab\n");
+        app.buffer.path = Some(path.clone());
+        let hint = |col: usize, label: &str| crate::lsp::InlayHint {
+            line: 0,
+            col,
+            label: label.to_string(),
+            kind: 1,
+        };
+        app.inlay_hints
+            .insert(path, vec![hint(1, ": 漢字\u{1b}]52;"), hint(2, ": 型")]);
+        let bs = app.buffer_state(app.active);
+        for avail in 1..16 {
+            let mut out = Vec::new();
+            draw_line_with_selection(&mut out, &app, &bs, &app.window, 0, avail, false, None)
+                .expect("draw");
+            let shown = printed(&out);
+            assert!(str_width(&shown) <= avail, "{avail}: {shown:?}");
+            assert!(sends_no_controls(&shown), "{shown:?}");
+        }
+        assert_eq!(super::inlay_hint_widths_for_line(&app, 0), vec![0, 11, 4]);
+    }
+
+    #[test]
     fn a_very_long_wide_line_draws_inside_the_pane_far_to_the_right() {
         let line = "漢".repeat(100_000);
         // Scrolled to an odd cell, the first glyph straddles the left edge.
@@ -6715,13 +6741,12 @@ fn draw_line_with_selection(
         // chars after them still wrap and clip correctly.
         if !hint_at[col].is_empty() && line_visual_pos >= view_left {
             for h in &hint_at[col] {
-                let label_w = h.label.chars().count();
+                let label_w = str_width(&h.label);
                 let remaining = avail.saturating_sub(visual_used);
                 if remaining == 0 {
                     break;
                 }
-                let printable: String = h.label.chars().take(remaining).collect();
-                let written = printable.chars().count();
+                let (printable, written) = fit_cells(&h.label, remaining);
                 // Parameter hints (kind == 2) read better in a slightly
                 // warmer tone than type hints — they sit right before
                 // the value the user just typed, so a touch of
@@ -7052,14 +7077,13 @@ fn draw_line_with_selection(
     // common case for type annotations on `let` bindings.
     if !clipped_right && !hint_at[chars.len()].is_empty() {
         for h in &hint_at[chars.len()] {
-            let label_w = h.label.chars().count();
+            let label_w = str_width(&h.label);
             let remaining = avail.saturating_sub(visual_used);
             if remaining == 0 {
                 clipped_right = true;
                 break;
             }
-            let printable: String = h.label.chars().take(remaining).collect();
-            let written = printable.chars().count();
+            let (printable, written) = fit_cells(&h.label, remaining);
             let fg = hint_fg;
             queue!(
                 out,
@@ -8947,7 +8971,7 @@ pub(crate) fn inlay_hint_widths_for_line(app: &App, line: usize) -> Vec<usize> {
     let Some(hints) = app.inlay_hints.get(path) else { return out };
     for h in hints {
         if h.line == line && h.col <= line_len {
-            out[h.col] = out[h.col].saturating_add(h.label.chars().count());
+            out[h.col] = out[h.col].saturating_add(str_width(&h.label));
         }
     }
     out
