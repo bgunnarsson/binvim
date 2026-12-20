@@ -5227,7 +5227,7 @@ mod tests {
         DebugPalette, TAB_WIDTH, chunk_by_width, cluster_widths, cursor_visual_col_walk,
         display_lsp_root, draw_line_with_selection, find_match_ranges, fit_cells,
         home_relative_with, paint_picker_row, str_width, tokenize_console_line, truncate,
-        visible_cells, visible_slice, wrap_notification,
+        truncate_left, visible_cells, visible_slice, wrap_notification,
     };
     use crossterm::style::Color;
     use proptest::prelude::*;
@@ -5576,6 +5576,24 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_file_name_keeps_the_tab_bar_and_status_line_in_their_cells() {
+        let mut app = crate::app::App::new(None).expect("App::new");
+        app.width = 40;
+        app.buffer.path = Some(std::path::PathBuf::from(
+            "/漢字漢字漢字漢字漢字漢字漢字漢字.rs",
+        ));
+        let slots = super::tab_layout(&app);
+        assert_eq!(slots[0].end_col - slots[0].start_col, 5 + 2 * 16 + 3);
+        let mut out = Vec::new();
+        super::draw_status_line(&mut out, &app).expect("draw");
+        let shown = printed(&out);
+        assert_eq!(str_width(&shown), 40, "{shown:?}");
+        assert_eq!(truncate_left("ab漢字", 4), "…字");
+        assert_eq!(truncate_left("ab漢字", 3), "…字");
+        assert_eq!(truncate_left("ab漢字", 2), "…");
+    }
+
+    #[test]
     fn an_inlay_hint_is_cut_by_cells_and_sends_no_controls() {
         let mut app = crate::app::App::new(None).expect("App::new");
         let path = std::path::PathBuf::from("/hint.rs");
@@ -5650,9 +5668,10 @@ mod tests {
         #[test]
         fn chrome_cutters_stay_inside_their_width(s in hostile_text(30), w in 0usize..20) {
             let one_line = s.replace(['\n', '\r', '\u{2028}', '\u{85}'], "");
-            let t = truncate(&one_line, w);
-            prop_assert!(str_width(&t) <= w, "{t:?}");
-            prop_assert!(sends_no_controls(&t), "{t:?}");
+            for t in [truncate(&one_line, w), truncate_left(&one_line, w)] {
+                prop_assert!(str_width(&t) <= w, "{t:?}");
+                prop_assert!(sends_no_controls(&t), "{t:?}");
+            }
             let (f, cells) = fit_cells(&one_line, w);
             prop_assert_eq!(str_width(&f), cells);
             prop_assert!(cells <= w);
@@ -5801,14 +5820,14 @@ pub(crate) fn tab_layout(app: &App) -> Vec<TabSlot> {
         let label = path
             .and_then(|p| p.file_name())
             .and_then(|s| s.to_str())
-            .map(|s| s.to_string())
-            .or_else(|| display_name.map(|s| s.to_string()))
+            .or(display_name)
+            .map(|s| s.chars().map(chrome_char).collect())
             .unwrap_or_else(|| "[No Name]".into());
         entries.push((i, label, mark));
     }
     let widths: Vec<usize> = entries
         .iter()
-        .map(|(_, label, mark)| tab_width(label.chars().count(), *mark != TabMark::Clean))
+        .map(|(_, label, mark)| tab_width(str_width(label), *mark != TabMark::Clean))
         .collect();
     let total_widths: usize = widths.iter().sum();
     // Position of the active tab within the filtered `entries` list
@@ -7393,17 +7412,17 @@ fn lang_label(path: Option<&std::path::Path>, lang: Lang) -> (char, &'static str
 }
 
 fn truncate_left(s: &str, max: usize) -> String {
-    let count = s.chars().count();
-    if count <= max || max == 0 {
-        return s.chars().take(max).collect();
-    }
-    if max == 1 {
-        return "…".to_string();
-    }
     let chars: Vec<char> = s.chars().collect();
-    let start = count - (max - 1);
+    let widths = cluster_widths(&chars, 1);
+    if widths.iter().flatten().sum::<usize>() <= max {
+        return chars.into_iter().map(chrome_char).collect();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let start = skip_to_fit(&widths, max - 1);
     let mut out = String::from("…");
-    out.extend(chars[start..].iter());
+    out.extend(chars[start..].iter().copied().map(chrome_char));
     out
 }
 
@@ -8588,7 +8607,7 @@ fn draw_status_line(out: &mut impl Write, app: &App) -> Result<()> {
     // Width budget. Powerline arrows take 1 column each.
     let mode_w = mode_text.chars().count();
     let mode_arrow_w = 1;
-    let branch_w = branch_text.chars().count();
+    let branch_w = str_width(&branch_text);
     let branch_arrow_w = if branch_text.is_empty() { 0 } else { 1 };
     let right_w = right_text.chars().count();
     let right_arrow_w = if right_text.is_empty() { 0 } else { 1 };
@@ -8607,11 +8626,10 @@ fn draw_status_line(out: &mut impl Write, app: &App) -> Result<()> {
             };
             truncate_left(&display, path_room.max(1))
         }
-        None => app
-            .buffer
-            .display_name
-            .clone()
-            .unwrap_or_else(|| "[No Name]".into()),
+        None => truncate_left(
+            app.buffer.display_name.as_deref().unwrap_or("[No Name]"),
+            path_room.max(1),
+        ),
     };
 
     // === Mode segment ===
@@ -8664,7 +8682,7 @@ fn draw_status_line(out: &mut impl Write, app: &App) -> Result<()> {
             branch_w + branch_arrow_w
         })
         + 2
-        + path_str.chars().count()
+        + str_width(&path_str)
         + dirty.chars().count();
     let fill = total.saturating_sub(drawn + right_arrow_w + right_w);
     queue!(out, SetBackgroundColor(path_bg), Print(" ".repeat(fill)),)?;
