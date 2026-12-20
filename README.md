@@ -87,6 +87,7 @@ binvim's official terminal is [Ghostty](https://ghostty.org) on macOS and Linux,
 - [Project layout](docs/project-layout.md): what lives where in `src/`.
 - [Terminal matrix](docs/terminals.md): the checklist every terminal is held to, and the results per terminal.
 - [Data-loss audit](docs/data-loss-audit.md): every way text reaches disk or could be lost, what binvim guarantees there, and the test or check behind each.
+- [Benchmarks](docs/benchmarks.md): the startup, keystroke and memory budget, the numbers against it, and how to measure them.
 - [Known issues](docs/known-issues.md): defects binvim ships with, and what each one costs you.
 - [Roadmap](docs/roadmap.md): the goals through 1.0 and the milestone each release closes.
 - [Windows](docs/windows.md): where the Windows port stands and what is still to do.

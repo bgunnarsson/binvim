@@ -76,10 +76,13 @@ literally.
   as a hardening checklist and marketing. Documented in [`docs/terminals.md`](terminals.md)
   with `scripts/terminal-probe.sh`: Ghostty, Kitty, WezTerm and tmux are in for
   0.7; Alacritty, Windows Terminal, over-SSH and Terminal.app are still to run.
-- **Performance budget with numbers.** Formalize the render-coalescing win into
-  input-latency and startup-time budgets, and a benchmark page (startup + memory
-  vs a Neovim distro like LazyVim). The clippy gate is on — pinned to 1.98.0,
-  warnings denied — and stays part of the 1.0 bar.
+- **Performance budget with numbers.** The budget is set and measured:
+  startup ≤ 100 ms, a keystroke's frame ≤ 16 ms at the 95th percentile, and
+  ≤ 64 MB resident, checked by `scripts/bench.py` on a pseudo-terminal, with
+  the numbers on [`docs/benchmarks.md`](benchmarks.md) (macOS: 49 ms, 2.6 ms,
+  28 MB). Left: figures against a stock LazyVim install, and runs on Linux and
+  Windows. The clippy gate is on — pinned to 1.98.0, warnings denied — and
+  stays part of the 1.0 bar.
 
 ## Horizon 3 — Adoption proof & reach  (0.8–0.9, in parallel)
 
